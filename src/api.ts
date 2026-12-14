@@ -113,9 +113,10 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
 
 export function dateLabel(date: string | null): string {
   if (!date) return "No date";
-  if (date === new Date().toISOString().slice(0, 10)) return "Today";
+  const day = date.slice(0, 10);
+  if (day === new Date().toISOString().slice(0, 10)) return "Today";
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  if (date === tomorrow.toISOString().slice(0, 10)) return "Tomorrow";
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(`${date}T00:00:00`));
+  if (day === tomorrow.toISOString().slice(0, 10)) return "Tomorrow";
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(`${day}T00:00:00`));
 }

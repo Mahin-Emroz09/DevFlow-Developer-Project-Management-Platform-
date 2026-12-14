@@ -13,6 +13,17 @@ import helmet from "helmet";
 import { z } from "zod";
 import { inTransaction, pool } from "./db.js";
 import { enqueueNotification, redisClient } from "./redis.js";
+import {
+  commentSchema,
+  loginSchema,
+  profileSchema,
+  projectSchema,
+  registerSchema,
+  sprintSchema,
+  sprintUpdateSchema,
+  taskCreateSchema,
+  taskUpdateSchema,
+} from "./schemas.js";
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -43,7 +54,6 @@ app.use(session({
 
 const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 const text = (max = 5000) => z.string().trim().min(1).max(max);
-const passwordSchema = z.string().min(10).max(128);
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false });
 
 function publicUser(row) {
@@ -102,7 +112,7 @@ async function createStarterWorkspace(client, user) {
   for (const project of starterProjects) {
     const result = await client.query(
       `INSERT INTO projects (workspace_id, name, project_key, description, color, lead_id, due_date)
-       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE + $7) RETURNING *`,
+       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE + $7::integer) RETURNING *`,
       [workspace.id, project.name, project.key, project.description, project.color, user.id, project.days],
     );
     createdProjects.push(result.rows[0]);
@@ -125,22 +135,12 @@ async function createStarterWorkspace(client, user) {
     const project = createdProjects[task.project];
     await client.query(
       `INSERT INTO tasks (workspace_id, project_id, sprint_id, task_number, title, status, priority, assignee_id, reporter_id, due_date)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, CURRENT_DATE + $9)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, CURRENT_DATE + $9::integer)`,
       [workspace.id, project.id, task.sprint ? sprintResult.rows[0].id : null, index + 1, task.title, task.status, task.priority, user.id, task.days],
     );
   }
   return workspace;
 }
-
-const registerSchema = z.object({
-  name: text(80),
-  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  password: passwordSchema,
-});
-const loginSchema = z.object({
-  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  password: z.string().min(1).max(128),
-});
 
 app.get("/api/health", asyncRoute(async (_req, res) => {
   await pool.query("SELECT 1");
@@ -194,7 +194,7 @@ app.post("/api/auth/logout", requireAuth, asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/auth/accept-invite", authLimiter, asyncRoute(async (req, res) => {
-  const input = parse(z.object({ token: text(256), name: text(80), password: passwordSchema }), req.body);
+  const input = parse(z.object({ token: text(256), name: text(80), password: z.string().min(10).max(128) }), req.body);
   const tokenHash = createHash("sha256").update(input.token).digest("hex");
   const invitation = await pool.query(
     `SELECT * FROM invitations WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()`,
@@ -237,7 +237,7 @@ app.get("/api/auth/invitations/:token", asyncRoute(async (req, res) => {
 app.use("/api", requireAuth);
 
 app.patch("/api/profile", asyncRoute(async (req, res) => {
-  const input = parse(z.object({ name: text(80) }), req.body);
+  const input = parse(profileSchema, req.body);
   const result = await pool.query("UPDATE users SET display_name = $2 WHERE id = $1 RETURNING id, display_name, email", [req.user.id, input.name]);
   req.session.user.name = result.rows[0].display_name;
   await new Promise((resolve, reject) => req.session.save((error) => error ? reject(error) : resolve()));
@@ -246,9 +246,9 @@ app.patch("/api/profile", asyncRoute(async (req, res) => {
 
 app.get("/api/workspace", asyncRoute(async (req, res) => {
   const result = await pool.query(
-    `SELECT w.id, w.name, m.role, u.display_name AS owner_name,
+    `SELECT w.id, w.name, m.role,
        (SELECT count(*)::int FROM memberships WHERE workspace_id = w.id) AS member_count
-     FROM workspaces w JOIN memberships m ON m.workspace_id = w.id JOIN users u ON u.id = $2
+     FROM workspaces w JOIN memberships m ON m.workspace_id = w.id AND m.user_id = $2
      WHERE w.id = $1`,
     [req.user.workspaceId, req.user.id],
   );
@@ -296,17 +296,12 @@ app.get("/api/projects", asyncRoute(async (req, res) => {
   res.json({ projects: result.rows });
 }));
 
-const projectSchema = z.object({
-  name: text(80),
-  description: z.string().trim().max(1000).default(""),
-  projectKey: z.string().trim().min(2).max(8).regex(/^[A-Za-z][A-Za-z0-9]*$/).transform((value) => value.toUpperCase()),
-  color: z.enum(["lilac", "mint", "peach", "blue", "rose", "gold"]).default("lilac"),
-  dueDate: z.string().date().nullable().optional(),
-  leadId: z.string().uuid().nullable().optional(),
-});
-
 app.post("/api/projects", requireRole("owner", "admin", "member"), asyncRoute(async (req, res) => {
   const input = parse(projectSchema, req.body);
+  if (input.leadId) {
+    const member = await pool.query("SELECT 1 FROM memberships WHERE workspace_id = $1 AND user_id = $2", [req.user.workspaceId, input.leadId]);
+    if (!member.rowCount) return res.status(400).json({ error: "Project lead must belong to this workspace." });
+  }
   try {
     const result = await pool.query(
       `INSERT INTO projects (workspace_id, name, project_key, description, color, due_date, lead_id)
@@ -323,6 +318,10 @@ app.post("/api/projects", requireRole("owner", "admin", "member"), asyncRoute(as
 
 app.patch("/api/projects/:id", requireRole("owner", "admin", "member"), asyncRoute(async (req, res) => {
   const input = parse(projectSchema.partial(), req.body);
+  if (input.leadId) {
+    const member = await pool.query("SELECT 1 FROM memberships WHERE workspace_id = $1 AND user_id = $2", [req.user.workspaceId, input.leadId]);
+    if (!member.rowCount) return res.status(400).json({ error: "Project lead must belong to this workspace." });
+  }
   const result = await pool.query(
     `UPDATE projects SET name = COALESCE($3, name), description = COALESCE($4, description),
        project_key = COALESCE($5, project_key), color = COALESCE($6, color),
@@ -365,17 +364,6 @@ app.get("/api/tasks", asyncRoute(async (req, res) => {
   res.json({ tasks: result.rows });
 }));
 
-const taskCreateSchema = z.object({
-  title: text(200),
-  projectId: z.string().uuid(),
-  description: z.string().trim().max(5000).default(""),
-  status: z.enum(["In progress", "In review", "Todo", "Done"]).default("Todo"),
-  priority: z.enum(["High", "Medium", "Low"]).default("Medium"),
-  assigneeId: z.string().uuid().nullable().optional(),
-  sprintId: z.string().uuid().nullable().optional(),
-  dueDate: z.string().date().nullable().optional(),
-});
-
 app.post("/api/tasks", requireRole("owner", "admin", "member"), asyncRoute(async (req, res) => {
   const input = parse(taskCreateSchema, req.body);
   const created = await inTransaction(async (client) => {
@@ -403,8 +391,6 @@ app.post("/api/tasks", requireRole("owner", "admin", "member"), asyncRoute(async
   }
   res.status(201).json({ task: created });
 }));
-
-const taskUpdateSchema = taskCreateSchema.partial().omit({ projectId: true }).extend({ assigneeId: z.string().uuid().nullable().optional(), sprintId: z.string().uuid().nullable().optional(), dueDate: z.string().date().nullable().optional() });
 
 app.patch("/api/tasks/:id", requireRole("owner", "admin", "member"), asyncRoute(async (req, res) => {
   const input = parse(taskUpdateSchema, req.body);
@@ -459,7 +445,7 @@ app.get("/api/tasks/:id/comments", asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/tasks/:id/comments", requireRole("owner", "admin", "member"), asyncRoute(async (req, res) => {
-  const input = parse(z.object({ body: text(3000) }), req.body);
+  const input = parse(commentSchema, req.body);
   const task = await pool.query("SELECT id, title FROM tasks WHERE id = $1 AND workspace_id = $2", [req.params.id, req.user.workspaceId]);
   if (!task.rowCount) return res.status(404).json({ error: "Task not found." });
   const result = await pool.query(
@@ -487,10 +473,13 @@ app.get("/api/sprints", asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/sprints", requireRole("owner", "admin", "member"), asyncRoute(async (req, res) => {
-  const input = parse(z.object({ projectId: z.string().uuid(), name: text(80), goal: z.string().trim().max(500).default(""), startsOn: z.string().date(), endsOn: z.string().date(), capacityPoints: z.number().int().min(1).max(1000).default(40) }), req.body);
+  const input = parse(sprintSchema, req.body);
   const result = await pool.query(
     `INSERT INTO sprints (workspace_id, project_id, name, goal, starts_on, ends_on, capacity_points, status)
-     SELECT $1, p.id, $3, $4, $5, $6, $7, CASE WHEN $5 <= CURRENT_DATE AND $6 >= CURRENT_DATE THEN 'active' ELSE 'planned' END
+     SELECT $1, p.id, $3, $4, $5, $6, $7,
+       CASE WHEN $5 <= CURRENT_DATE AND $6 >= CURRENT_DATE
+         AND NOT EXISTS (SELECT 1 FROM sprints active WHERE active.project_id = p.id AND active.status = 'active')
+         THEN 'active' ELSE 'planned' END
      FROM projects p WHERE p.id = $2 AND p.workspace_id = $1 AND p.archived = false
      RETURNING id, project_id AS "projectId", name, goal, starts_on AS "startsOn", ends_on AS "endsOn", status, capacity_points AS "capacityPoints"`,
     [req.user.workspaceId, input.projectId, input.name, input.goal, input.startsOn, input.endsOn, input.capacityPoints],
@@ -500,7 +489,7 @@ app.post("/api/sprints", requireRole("owner", "admin", "member"), asyncRoute(asy
 }));
 
 app.patch("/api/sprints/:id", requireRole("owner", "admin", "member"), asyncRoute(async (req, res) => {
-  const input = parse(z.object({ name: text(80).optional(), goal: z.string().trim().max(500).optional(), status: z.enum(["planned", "active", "completed"]).optional(), startsOn: z.string().date().optional(), endsOn: z.string().date().optional(), capacityPoints: z.number().int().min(1).max(1000).optional() }).partial(), req.body);
+  const input = parse(sprintUpdateSchema, req.body);
   const result = await pool.query(
     `UPDATE sprints SET name = COALESCE($3, name), goal = COALESCE($4, goal), status = COALESCE($5, status),
        starts_on = COALESCE($6, starts_on), ends_on = COALESCE($7, ends_on), capacity_points = COALESCE($8, capacity_points)

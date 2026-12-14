@@ -77,6 +77,7 @@ function App() {
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [activeNav, setActiveNav] = useState("Overview");
   const [activeFilter, setActiveFilter] = useState("All tasks");
+  const [selectedSprintId, setSelectedSprintId] = useState("");
   const [search, setSearch] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -105,7 +106,10 @@ function App() {
   }, []);
 
   const activeSprint = sprints.find((sprint) => sprint.status === "active");
-  const activeSprintTasks = activeSprint ? tasks.filter((task) => task.sprintId === activeSprint.id) : [];
+  const boardSprint = sprints.find((sprint) => sprint.id === selectedSprintId) || activeSprint;
+  const boardSprintTasks = boardSprint ? tasks.filter((task) => task.sprintId === boardSprint.id) : [];
+  const canWrite = user?.role !== "viewer";
+  const canManageWorkspace = user?.role === "owner" || user?.role === "admin";
   useEffect(() => {
     if (authStatus !== "signedIn") return;
     let active = true;
@@ -135,12 +139,12 @@ function App() {
   const myTasks = useMemo(() => tasks.filter((task) => task.assigneeId === user?.id), [tasks, user]);
   const visibleTasks = useMemo(() => tasks.filter((task) => {
     if (activeNav === "My tasks" && task.assigneeId !== user?.id) return false;
-    if (activeNav === "Sprint board" && task.sprintId !== activeSprint?.id) return false;
+    if (activeNav === "Sprint board" && task.sprintId !== boardSprint?.id) return false;
     if (activeNav === "Projects" && search && !task.project.toLowerCase().includes(search.toLowerCase())) return false;
     const matchesSearch = `${task.title} ${task.id} ${task.project} ${task.assignee}`.toLowerCase().includes(search.toLowerCase());
     const matchesFilter = activeFilter === "All tasks" || task.status === activeFilter;
     return matchesSearch && matchesFilter;
-  }), [tasks, search, activeFilter, activeNav, user, activeSprint]);
+  }), [tasks, search, activeFilter, activeNav, user, boardSprint]);
 
   const loadWorkspaceData = async () => {
     const [taskData, projectData, sprintData, activityData, notificationData, memberData] = await Promise.all([
@@ -290,6 +294,16 @@ function App() {
     } catch (error) { setToast(error instanceof Error ? error.message : "Could not update task."); }
   };
 
+  const finishSprint = async (sprint: ApiSprint) => {
+    if (!window.confirm(`Complete ${sprint.name}? You can still view its board later.`)) return;
+    try {
+      await api(`/sprints/${sprint.id}`, { method: "PATCH", body: JSON.stringify({ status: "completed" }) });
+      setSelectedSprintId("");
+      await loadWorkspaceData();
+      setToast(`${sprint.name} completed`);
+    } catch (error) { setToast(error instanceof Error ? error.message : "Could not complete sprint."); }
+  };
+
   const updateTask = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedTask) return;
@@ -389,7 +403,7 @@ function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <div className="upgrade-card"><span className="upgrade-icon"><Sparkles size={16} /></span><strong>Upgrade your plan</strong><p>Get more out of your workspace with Pro.</p><button onClick={() => setToast("Plan upgrades are coming soon")}>Explore plans <ArrowRight size={14} /></button></div>
+          <div className="upgrade-card"><span className="upgrade-icon"><Sparkles size={16} /></span><strong>Workspace plan</strong><p>{members.length} member{members.length === 1 ? "" : "s"} · {projects.length} project{projects.length === 1 ? "" : "s"}</p><button onClick={() => setActiveNav("Team")}>Manage workspace <ArrowRight size={14} /></button></div>
           <button className="nav-item" data-tooltip="Help & support" aria-label="Help & support" title="Help & support" onClick={() => window.open("mailto:support@devflow.local", "_blank")}><CircleHelp size={17} /><span>Help & support</span></button>
           <button className="nav-item" data-tooltip="Settings" aria-label="Settings" title="Settings" onClick={() => setActiveNav("Team")}><Settings2 size={17} /><span>Settings</span></button>
           <button className="profile-button" data-tooltip={user.name} aria-label={`${user.name} profile`} title={user.name} onClick={() => { setProfileMenuAnchor(profileMenuAnchor === "sidebar" ? null : "sidebar"); setShowWorkspaceMenu(false); }}>
@@ -415,7 +429,7 @@ function App() {
           {requestError && <div role="alert" className="request-error">{requestError}<button onClick={async () => { try { await loadWorkspaceData(); setRequestError(""); } catch (error) { setRequestError(error instanceof Error ? error.message : "Could not reload workspace data."); } }}>Retry</button></div>}
           <section className="welcome-row">
             <div><div className="eyebrow"><span className="live-dot" /> {new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date()).toUpperCase()}</div><h1>Good morning, {user.name.split(" ")[0]} <span className="wave">✳</span></h1><p className="welcome-subtitle">Here’s what’s happening in {user.workspaceName} today.</p></div>
-            <div className="welcome-actions"><button className="button button-secondary" onClick={() => setActiveNav("Sprint board")}><KanbanSquare size={16} />Sprint board</button><button className="button button-primary" onClick={() => setIsModalOpen(true)}><Plus size={17} />Create task</button></div>
+            <div className="welcome-actions"><button className="button button-secondary" onClick={() => setActiveNav("Sprint board")}><KanbanSquare size={16} />Sprint board</button>{canWrite && <button className="button button-primary" onClick={() => setIsModalOpen(true)}><Plus size={17} />Create task</button>}</div>
           </section>
 
           <section className="stats-grid" aria-label="Project statistics">
@@ -440,22 +454,22 @@ function App() {
           </>}
 
           {activeNav === "My tasks" && <section className="my-tasks-page">
-            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> YOUR WORKSPACE</span><h1>My tasks</h1><p className="welcome-subtitle">A focused view of the work assigned to you.</p></div><button className="button button-primary" onClick={() => setIsModalOpen(true)}><Plus size={17} />Create task</button></div>
+            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> YOUR WORKSPACE</span><h1>My tasks</h1><p className="welcome-subtitle">A focused view of the work assigned to you.</p></div>{canWrite && <button className="button button-primary" onClick={() => setIsModalOpen(true)}><Plus size={17} />Create task</button>}</div>
             <div className="personal-stats">
               <article><span>Assigned to me</span><strong>{myTasks.length}</strong><small>Across all projects</small></article>
               <article><span>In progress</span><strong>{myTasks.filter((task) => task.status === "In progress").length}</strong><small>Work underway</small></article>
-              <article><span>Due today</span><strong>{myTasks.filter((task) => task.dueDate === new Date().toISOString().slice(0, 10)).length}</strong><small>Keep an eye on these</small></article>
+              <article><span>Due today</span><strong>{myTasks.filter((task) => task.dueDate?.slice(0, 10) === new Date().toISOString().slice(0, 10)).length}</strong><small>Keep an eye on these</small></article>
               <article><span>Completed</span><strong>{myTasks.filter((task) => task.status === "Done").length}</strong><small>Nice work</small></article>
             </div>
           </section>}
 
           {activeNav === "Projects" && <section className="projects-page">
-            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> TEAM WORKSPACE</span><h1>Projects</h1><p className="welcome-subtitle">Your team’s projects, progress, and next milestones.</p></div><button className="button button-primary" onClick={() => setIsProjectModalOpen(true)}><Plus size={17} />New project</button></div>
+            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> TEAM WORKSPACE</span><h1>Projects</h1><p className="welcome-subtitle">Your team’s projects, progress, and next milestones.</p></div>{canWrite && <button className="button button-primary" onClick={() => { setEditingProject(null); setIsProjectModalOpen(true); }}><Plus size={17} />New project</button>}</div>
             <div className="projects-summary"><strong>{projects.length}</strong><span>Active projects</span><i /><span>{tasks.length} tracked tasks</span></div>
             <div className="project-cards">{projects.map((project) => {
               const projectProgress = project.taskCount ? Math.round((project.completedCount / project.taskCount) * 100) : 0;
               return <article className="project-card" key={project.name}>
-                <div className="project-card-top"><span className={`project-card-mark ${project.color}`}>{project.name.charAt(0)}</span><button className="icon-button" aria-label={`Edit ${project.name}`} onClick={() => { setEditingProject(project); setIsProjectModalOpen(true); }}><MoreHorizontal size={19} /></button></div>
+                <div className="project-card-top"><span className={`project-card-mark ${project.color}`}>{project.name.charAt(0)}</span>{canWrite && <button className="icon-button" aria-label={`Edit ${project.name}`} onClick={() => { setEditingProject(project); setIsProjectModalOpen(true); }}><MoreHorizontal size={19} /></button>}</div>
                 <h2>{project.name}</h2><p>{project.description}</p>
                 <div className="project-card-progress"><div><span>Completion</span><strong>{projectProgress}%</strong></div><div className="progress-track"><span style={{ width: `${projectProgress}%` }} /></div></div>
                 <div className="project-card-meta"><span><ListTodo size={14} />{project.taskCount} {project.taskCount === 1 ? "task" : "tasks"}</span><span><CalendarDays size={14} />Due {dateLabel(project.dueDate)}</span></div>
@@ -465,12 +479,12 @@ function App() {
           </section>}
 
           {activeNav === "Sprint board" && <section className="sprint-board-page">
-            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> {activeSprint ? `${activeSprint.name.toUpperCase()} · ${activeSprint.project.toUpperCase()}` : "SPRINT PLANNING"}</span><h1>Sprint board</h1><p className="welcome-subtitle">{activeSprint ? activeSprint.goal : "Create an active sprint and add tasks to the board."}</p></div><button className="button button-primary" onClick={() => setIsSprintModalOpen(true)}><Plus size={17} />New sprint</button></div>
-            {activeSprint ? <div className="kanban-board">{columns.map((column) => <section className="kanban-column" key={column.name}><div className="kanban-heading"><span className={`kanban-dot ${column.tone}`} /><h2>{column.name}</h2><span className="kanban-count">{activeSprintTasks.filter((task) => task.status === column.name).length}</span></div>{activeSprintTasks.filter((task) => task.status === column.name).map((task) => <article className="kanban-card" key={task.uuid}><span className="kanban-task-key">{task.id}</span><h3>{task.title}</h3><div className="kanban-card-footer"><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span><span className="avatar avatar-user">{task.avatar}</span><select className="kanban-status-select" aria-label={`Change ${task.id} status`} value={task.status} onChange={(event) => changeTaskStatus(task, event.target.value as ApiTask["status"])}>{columns.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}</select></div></article>)}</section>)}</div> : <div className="empty-state"><KanbanSquare size={22} /><strong>No active sprint</strong><span>Plan a sprint to start organizing your team’s work.</span><button onClick={() => setIsSprintModalOpen(true)}>Create sprint</button></div>}
+            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> {boardSprint ? `${boardSprint.name.toUpperCase()} · ${boardSprint.project.toUpperCase()}` : "SPRINT PLANNING"}</span><h1>Sprint board</h1><p className="welcome-subtitle">{boardSprint ? boardSprint.goal : "Create an active sprint and add tasks to the board."}</p></div><div className="welcome-actions">{sprints.length > 1 && <select className="sprint-select" aria-label="Select sprint" value={boardSprint?.id || ""} onChange={(event) => setSelectedSprintId(event.target.value)}>{sprints.map((sprint) => <option key={sprint.id} value={sprint.id}>{sprint.name} · {sprint.project}</option>)}</select>}{boardSprint?.status === "active" && canWrite && <button className="button button-secondary" onClick={() => finishSprint(boardSprint)}>Complete sprint</button>}{canWrite && <button className="button button-primary" onClick={() => setIsSprintModalOpen(true)}><Plus size={17} />New sprint</button>}</div></div>
+            {boardSprint ? <div className="kanban-board">{columns.map((column) => <section className="kanban-column" key={column.name}><div className="kanban-heading"><span className={`kanban-dot ${column.tone}`} /><h2>{column.name}</h2><span className="kanban-count">{boardSprintTasks.filter((task) => task.status === column.name).length}</span></div>{boardSprintTasks.filter((task) => task.status === column.name).map((task) => <article className="kanban-card" key={task.uuid}><span className="kanban-task-key">{task.id}</span><h3>{task.title}</h3><div className="kanban-card-footer"><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span><span className="avatar avatar-user">{task.avatar}</span><select className="kanban-status-select" aria-label={`Change ${task.id} status`} disabled={!canWrite} value={task.status} onChange={(event) => changeTaskStatus(task, event.target.value as ApiTask["status"])}>{columns.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}</select></div></article>)}</section>)}</div> : <div className="empty-state"><KanbanSquare size={22} /><strong>No sprint yet</strong><span>Plan a sprint to start organizing your team’s work.</span>{canWrite && <button onClick={() => setIsSprintModalOpen(true)}>Create sprint</button>}</div>}
           </section>}
 
           {activeNav === "Team" && <section className="team-page">
-            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> {user.workspaceName.toUpperCase()}</span><h1>Team & settings</h1><p className="welcome-subtitle">Manage workspace members and access roles.</p></div>{["owner", "admin"].includes(user.role) && <button className="button button-primary" onClick={() => setIsInviteModalOpen(true)}><Plus size={17} />Invite member</button>}</div>
+            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> {user.workspaceName.toUpperCase()}</span><h1>Team & settings</h1><p className="welcome-subtitle">Manage workspace members and access roles.</p></div>{canManageWorkspace && <button className="button button-primary" onClick={() => { setInvitationLink(""); setIsInviteModalOpen(true); }}><Plus size={17} />Invite member</button>}</div>
             <div className="team-summary"><span className="stat-icon icon-blue"><Users size={18} /></span><div><strong>{members.length} members</strong><span>Workspace roles control who can create and manage projects.</span></div></div>
             <section className="panel member-panel"><div className="member-panel-heading"><h2>Workspace members</h2><span>{members.length} people</span></div>{members.map((member) => <div className="member-row" key={member.id}><span className="avatar avatar-user">{member.name.slice(0, 2).toUpperCase()}</span><div className="member-copy"><strong>{member.name}{member.id === user.id ? " (you)" : ""}</strong><small>{member.email}</small></div><span className={`role-pill role-${member.role}`}>{member.role}</span></div>)}</section>
             <section className="panel profile-settings-panel"><div className="member-panel-heading"><h2>My profile</h2><span>{user.role}</span></div><form className="profile-settings-form" onSubmit={updateProfile}><label className="form-field"><span>Display name</span><input name="name" required maxLength={80} defaultValue={user.name} /></label><label className="form-field"><span>Email</span><input value={user.email} readOnly /></label><button className="button button-primary button-small" type="submit">Save profile</button></form></section>
@@ -478,7 +492,7 @@ function App() {
 
           {(activeNav === "Overview" || activeNav === "My tasks") && <>
           <section className="panel tasks-panel">
-            <div className="tasks-heading"><div><h2>{activeNav === "My tasks" ? "Assigned to me" : "Tasks"}</h2><p>{activeNav === "My tasks" ? "Your assigned tasks across all projects." : "Keep track of everything your team is working on."}</p></div>{activeNav === "Overview" && <button className="button button-primary button-small" onClick={() => setIsModalOpen(true)}><Plus size={16} />Add task</button>}</div>
+            <div className="tasks-heading"><div><h2>{activeNav === "My tasks" ? "Assigned to me" : "Tasks"}</h2><p>{activeNav === "My tasks" ? "Your assigned tasks across all projects." : "Keep track of everything your team is working on."}</p></div>{activeNav === "Overview" && canWrite && <button className="button button-primary button-small" onClick={() => setIsModalOpen(true)}><Plus size={16} />Add task</button>}</div>
             <div className="task-toolbar">
               <div className="filter-tabs">{["All tasks", "In progress", "In review", "Todo", "Done"].map((filter) => <button key={filter} className={activeFilter === filter ? "active-tab" : ""} onClick={() => setActiveFilter(filter)}>{filter}{filter === "All tasks" && <span className="filter-count">{activeNav === "My tasks" ? myTasks.length : tasks.length}</span>}</button>)}</div>
               <div className="task-tools"><label className="table-search"><Search size={15} /><input id="global-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks..." /></label><button className={`icon-button filter-button ${showFilters ? "filter-active" : ""}`} aria-label="Filter tasks" onClick={() => setShowFilters(!showFilters)}><Filter size={16} /></button><button className="icon-button" aria-label="Task settings" onClick={() => setToast("Table preferences are coming soon")}><Settings2 size={16} /></button></div>
@@ -490,8 +504,8 @@ function App() {
                 <td><span className={`status-pill status-${task.status.toLowerCase().replace(" ", "-")}`}><i />{task.status}</span></td>
                 <td><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority === "High" ? <ArrowUp size={14} /> : task.priority === "Low" ? <ArrowDown size={14} /> : <ArrowRight size={14} />}{task.priority}</span></td>
                 <td><span className="assignee"><span className={`avatar avatar-${task.accent}`}>{task.avatar}</span>{task.assignee}</span></td>
-                <td><span className={`due-date ${task.dueDate === new Date().toISOString().slice(0, 10) ? "due-today" : ""}`}>{dateLabel(task.dueDate)}</span></td>
-                <td><button className="row-action" aria-label={`Move ${task.id} to next status`} title={`Move ${task.id} to next status`} onClick={() => moveTask(task, 1)}><MoreHorizontal size={17} /></button></td>
+                <td><span className={`due-date ${task.dueDate?.slice(0, 10) === new Date().toISOString().slice(0, 10) ? "due-today" : ""}`}>{dateLabel(task.dueDate)}</span></td>
+                <td><button className="row-action" aria-label={`Move ${task.id} to next status`} title={`Move ${task.id} to next status`} disabled={!canWrite} onClick={() => moveTask(task, 1)}><MoreHorizontal size={17} /></button></td>
               </tr>)}
             </tbody></table>
             {visibleTasks.length === 0 && <div className="empty-state"><Search size={20} /><strong>{activeNav === "My tasks" && myTasks.length === 0 ? "Nothing assigned to you yet" : "No tasks found"}</strong><span>{activeNav === "My tasks" && myTasks.length === 0 ? "Create a task to start building your personal task list." : "Try a different search or clear the selected filters."}</span>{activeNav === "My tasks" && myTasks.length === 0 ? <button onClick={() => setIsModalOpen(true)}>Create a task</button> : <button onClick={() => { setSearch(""); setActiveFilter("All tasks"); }}>Clear filters</button>}</div>}</div>

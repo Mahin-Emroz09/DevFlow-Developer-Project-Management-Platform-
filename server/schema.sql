@@ -118,6 +118,7 @@ CREATE INDEX IF NOT EXISTS projects_workspace_idx ON projects(workspace_id, arch
 CREATE INDEX IF NOT EXISTS tasks_workspace_status_idx ON tasks(workspace_id, status);
 CREATE INDEX IF NOT EXISTS tasks_assignee_idx ON tasks(assignee_id, status);
 CREATE INDEX IF NOT EXISTS tasks_project_idx ON tasks(project_id, task_number DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS sprints_one_active_per_project_idx ON sprints(project_id) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS comments_task_idx ON comments(task_id, created_at);
 CREATE INDEX IF NOT EXISTS activity_workspace_created_idx ON activity(workspace_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS notifications_recipient_idx ON notifications(recipient_id, read_at, created_at DESC);
