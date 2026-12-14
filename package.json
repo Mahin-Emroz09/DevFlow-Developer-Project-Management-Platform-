@@ -4,19 +4,41 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:worker\"",
+    "dev:api": "node --watch server/index.js",
+    "dev:web": "vite",
+    "dev:worker": "node --watch server/worker.js",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "node server/index.js",
+    "start:worker": "node server/worker.js",
+    "db:migrate": "node server/migrate.js",
+    "test": "node --test"
   },
   "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "bullmq": "^5.34.10",
+    "connect-redis": "^8.0.2",
+    "connect-pg-simple": "^10.0.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.2",
     "lucide-react": "^0.468.0",
+    "pg": "^8.13.1",
+    "redis": "^5.0.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
     "typescript": "~5.6.2",
     "vite": "^6.0.5"
   }
