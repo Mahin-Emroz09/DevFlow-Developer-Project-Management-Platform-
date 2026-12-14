@@ -28,14 +28,9 @@ import {
   X,
 } from "lucide-react";
 import AuthScreen from "./AuthScreen";
-import { api, dateLabel, type ApiActivity, type ApiNotification, type ApiProject, type ApiSprint, type ApiTask, type User, type WorkspaceMember } from "./api";
-
-const columns: { name: ApiTask["status"]; tone: string }[] = [
-  { name: "In progress", tone: "violet" },
-  { name: "In review", tone: "amber" },
-  { name: "Todo", tone: "slate" },
-  { name: "Done", tone: "green" },
-];
+import { api, dateLabel, type ApiProject, type ApiSprint, type ApiTask, type User } from "./api";
+import { useWorkspaceData } from "./hooks/useWorkspaceData";
+import { activityDescription, boardColumns, timeAgo } from "./workspace-utils";
 
 const navItems = [
   { label: "Overview", icon: LayoutDashboard },
@@ -45,36 +40,14 @@ const navItems = [
   { label: "Team", icon: Users },
 ];
 
-function activityDescription(activity: ApiActivity) {
-  const task = activity.taskKey || "a task";
-  switch (activity.type) {
-    case "task.created": return `created ${task}: ${activity.details.title || ""}`;
-    case "task.status_changed": return `moved ${task} to ${activity.details.to || "a new status"}`;
-    case "task.comment_added": return `commented on ${task}`;
-    case "project.created": return `created project ${activity.details.projectName || activity.project || ""}`;
-    default:     return activity.type.replace(/\./g, " ");
-  }
-}
-
-function timeAgo(value: string) {
-  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  const days = Math.floor(hours / 24);
-  return `${days} day${days === 1 ? "" : "s"} ago`;
-}
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authStatus, setAuthStatus] = useState<"checking" | "offline" | "signedOut" | "signedIn">("checking");
-  const [tasks, setTasks] = useState<ApiTask[]>([]);
-  const [projects, setProjects] = useState<ApiProject[]>([]);
-  const [sprints, setSprints] = useState<ApiSprint[]>([]);
-  const [activities, setActivities] = useState<ApiActivity[]>([]);
-  const [notifications, setNotifications] = useState<ApiNotification[]>([]);
-  const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const {
+    tasks, setTasks, projects, setProjects, sprints, setSprints, activities,
+    notifications, setNotifications, members, dataLoading, requestError, setRequestError, loadWorkspaceData,
+  } = useWorkspaceData(authStatus);
   const [activeNav, setActiveNav] = useState("Overview");
   const [activeFilter, setActiveFilter] = useState("All tasks");
   const [selectedSprintId, setSelectedSprintId] = useState("");
@@ -92,8 +65,6 @@ function App() {
   const [invitationLink, setInvitationLink] = useState("");
   const [selectedTask, setSelectedTask] = useState<ApiTask | null>(null);
   const [comments, setComments] = useState<{ id: string; author: string; authorId: string; body: string; createdAt: string }[]>([]);
-  const [dataLoading, setDataLoading] = useState(false);
-  const [requestError, setRequestError] = useState("");
 
   useEffect(() => {
     api<{ user: User | null }>("/auth/me").then((response) => {
@@ -110,32 +81,6 @@ function App() {
   const boardSprintTasks = boardSprint ? tasks.filter((task) => task.sprintId === boardSprint.id) : [];
   const canWrite = user?.role !== "viewer";
   const canManageWorkspace = user?.role === "owner" || user?.role === "admin";
-  useEffect(() => {
-    if (authStatus !== "signedIn") return;
-    let active = true;
-    setDataLoading(true);
-    Promise.all([
-      api<{ tasks: ApiTask[] }>("/tasks"),
-      api<{ projects: ApiProject[] }>("/projects"),
-      api<{ sprints: ApiSprint[] }>("/sprints"),
-      api<{ activity: ApiActivity[] }>("/activity"),
-      api<{ notifications: ApiNotification[] }>("/notifications"),
-      api<{ members: WorkspaceMember[] }>("/members"),
-    ]).then(([taskData, projectData, sprintData, activityData, notificationData, memberData]) => {
-      if (!active) return;
-      setTasks(taskData.tasks);
-      setProjects(projectData.projects);
-      setSprints(sprintData.sprints);
-      setActivities(activityData.activity);
-      setNotifications(notificationData.notifications);
-      setMembers(memberData.members);
-      setRequestError("");
-    }).catch((error: unknown) => {
-      if (active) setRequestError(error instanceof Error ? error.message : "Could not load workspace data.");
-    }).finally(() => { if (active) setDataLoading(false); });
-    return () => { active = false; };
-  }, [authStatus]);
-
   const myTasks = useMemo(() => tasks.filter((task) => task.assigneeId === user?.id), [tasks, user]);
   const visibleTasks = useMemo(() => tasks.filter((task) => {
     if (activeNav === "My tasks" && task.assigneeId !== user?.id) return false;
@@ -145,23 +90,6 @@ function App() {
     const matchesFilter = activeFilter === "All tasks" || task.status === activeFilter;
     return matchesSearch && matchesFilter;
   }), [tasks, search, activeFilter, activeNav, user, boardSprint]);
-
-  const loadWorkspaceData = async () => {
-    const [taskData, projectData, sprintData, activityData, notificationData, memberData] = await Promise.all([
-      api<{ tasks: ApiTask[] }>("/tasks"),
-      api<{ projects: ApiProject[] }>("/projects"),
-      api<{ sprints: ApiSprint[] }>("/sprints"),
-      api<{ activity: ApiActivity[] }>("/activity"),
-      api<{ notifications: ApiNotification[] }>("/notifications"),
-      api<{ members: WorkspaceMember[] }>("/members"),
-    ]);
-    setTasks(taskData.tasks);
-    setProjects(projectData.projects);
-    setSprints(sprintData.sprints);
-    setActivities(activityData.activity);
-    setNotifications(notificationData.notifications);
-    setMembers(memberData.members);
-  };
 
   const createTask = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -187,8 +115,8 @@ function App() {
   };
 
   const moveTask = async (task: ApiTask, direction: -1 | 1) => {
-    const index = columns.findIndex((column) => column.name === task.status);
-    const nextStatus = columns[index + direction]?.name;
+    const index = boardColumns.findIndex((column) => column.name === task.status);
+    const nextStatus = boardColumns[index + direction]?.name;
     if (!nextStatus) return;
     try {
       await api(`/tasks/${task.uuid}`, { method: "PATCH", body: JSON.stringify({ status: nextStatus }) });
@@ -356,7 +284,7 @@ function App() {
   };
 
   const removeTask = async (task: ApiTask) => {
-    if (!window.confirm(`Delete ${task.id} — ${task.title}? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete ${task.id} â€” ${task.title}? This cannot be undone.`)) return;
     try {
       await api(`/tasks/${task.uuid}`, { method: "DELETE" });
       setSelectedTask(null);
@@ -367,7 +295,7 @@ function App() {
 
   const progress = activeSprint ? Math.round((activeSprint.completedCount / Math.max(activeSprint.taskCount, 1)) * 100) : 0;
 
-  if (authStatus === "checking") return <main className="connection-screen"><span className="brand-mark"><Command size={18} /></span><strong>Connecting to DevFlow…</strong></main>;
+  if (authStatus === "checking") return <main className="connection-screen"><span className="brand-mark"><Command size={18} /></span><strong>Connecting to DevFlowâ€¦</strong></main>;
   if (authStatus === "offline") return <main className="connection-screen"><span className="brand-mark"><Command size={18} /></span><h1>DevFlow API unavailable</h1><p>{requestError}</p><button className="button button-primary" onClick={() => window.location.reload()}>Try again</button></main>;
   if (authStatus === "signedOut" || !user) return <AuthScreen onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setAuthStatus("signedIn"); }} />;
 
@@ -382,7 +310,7 @@ function App() {
         {showWorkspaceMenu && <div className="workspace-menu"><strong>{user.workspaceName}</strong><span>{user.role} workspace</span><button onClick={() => { setShowWorkspaceMenu(false); setActiveNav("Team"); }}>Manage team <Users size={14} /></button></div>}
 
         <button className="search-trigger" data-tooltip="Search" aria-label="Search" title="Search" onClick={() => document.getElementById("global-search")?.focus()}>
-          <Search size={16} /><span>Search anything</span><kbd>⌘ K</kbd>
+          <Search size={16} /><span>Search anything</span><kbd>âŒ˜ K</kbd>
         </button>
 
         <div className="sidebar-section">
@@ -403,7 +331,7 @@ function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <div className="upgrade-card"><span className="upgrade-icon"><Sparkles size={16} /></span><strong>Workspace plan</strong><p>{members.length} member{members.length === 1 ? "" : "s"} · {projects.length} project{projects.length === 1 ? "" : "s"}</p><button onClick={() => setActiveNav("Team")}>Manage workspace <ArrowRight size={14} /></button></div>
+          <div className="upgrade-card"><span className="upgrade-icon"><Sparkles size={16} /></span><strong>Workspace plan</strong><p>{members.length} member{members.length === 1 ? "" : "s"} Â· {projects.length} project{projects.length === 1 ? "" : "s"}</p><button onClick={() => setActiveNav("Team")}>Manage workspace <ArrowRight size={14} /></button></div>
           <button className="nav-item" data-tooltip="Help & support" aria-label="Help & support" title="Help & support" onClick={() => window.open("mailto:support@devflow.local", "_blank")}><CircleHelp size={17} /><span>Help & support</span></button>
           <button className="nav-item" data-tooltip="Settings" aria-label="Settings" title="Settings" onClick={() => setActiveNav("Team")}><Settings2 size={17} /><span>Settings</span></button>
           <button className="profile-button" data-tooltip={user.name} aria-label={`${user.name} profile`} title={user.name} onClick={() => { setProfileMenuAnchor(profileMenuAnchor === "sidebar" ? null : "sidebar"); setShowWorkspaceMenu(false); }}>
@@ -420,7 +348,7 @@ function App() {
             <button className="icon-button notification-button" aria-label="Notifications" onClick={() => setShowNotifications(!showNotifications)}><Bell size={18} />{notifications.some((item) => !item.readAt) && <i />}</button>
             <button className="top-avatar avatar-user" aria-label="Open profile" aria-expanded={profileMenuAnchor === "topbar"} onClick={() => { setProfileMenuAnchor(profileMenuAnchor === "topbar" ? null : "topbar"); setShowWorkspaceMenu(false); }}>{user.name.slice(0, 2).toUpperCase()}</button>
             {profileMenuAnchor === "topbar" && <div className="profile-menu profile-menu-topbar"><div className="profile-menu-header"><span className="avatar avatar-user">{user.name.slice(0, 2).toUpperCase()}</span><span><strong>{user.name}</strong><small>{user.email}</small></span></div><button onClick={() => { setProfileMenuAnchor(null); setActiveNav("Team"); }}>My profile</button><button onClick={() => { setProfileMenuAnchor(null); setActiveNav("Team"); }}>Account settings <Settings2 size={14} /></button><button className="profile-signout" onClick={signOut}><LogOut size={14} />Sign out</button></div>}
-            {showNotifications && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button onClick={() => setShowNotifications(false)} aria-label="Close notifications"><X size={15} /></button></div>{notifications.length ? notifications.slice(0, 8).map((notification) => <div className="notification-item" key={notification.id}><span className={`notification-dot ${notification.readAt ? "muted" : ""}`} /><p>{notification.message}<small>{timeAgo(notification.createdAt)}</small></p></div>) : <div className="notification-empty">You’re all caught up.</div>}<button className="all-notifications" onClick={markNotificationsRead}>Mark all as read</button></div>}
+            {showNotifications && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button onClick={() => setShowNotifications(false)} aria-label="Close notifications"><X size={15} /></button></div>{notifications.length ? notifications.slice(0, 8).map((notification) => <div className="notification-item" key={notification.id}><span className={`notification-dot ${notification.readAt ? "muted" : ""}`} /><p>{notification.message}<small>{timeAgo(notification.createdAt)}</small></p></div>) : <div className="notification-empty">Youâ€™re all caught up.</div>}<button className="all-notifications" onClick={markNotificationsRead}>Mark all as read</button></div>}
           </div>
         </header>
 
@@ -428,7 +356,7 @@ function App() {
           {activeNav === "Overview" && <>
           {requestError && <div role="alert" className="request-error">{requestError}<button onClick={async () => { try { await loadWorkspaceData(); setRequestError(""); } catch (error) { setRequestError(error instanceof Error ? error.message : "Could not reload workspace data."); } }}>Retry</button></div>}
           <section className="welcome-row">
-            <div><div className="eyebrow"><span className="live-dot" /> {new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date()).toUpperCase()}</div><h1>Good morning, {user.name.split(" ")[0]} <span className="wave">✳</span></h1><p className="welcome-subtitle">Here’s what’s happening in {user.workspaceName} today.</p></div>
+            <div><div className="eyebrow"><span className="live-dot" /> {new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date()).toUpperCase()}</div><h1>Good morning, {user.name.split(" ")[0]} <span className="wave">âœ³</span></h1><p className="welcome-subtitle">Hereâ€™s whatâ€™s happening in {user.workspaceName} today.</p></div>
             <div className="welcome-actions"><button className="button button-secondary" onClick={() => setActiveNav("Sprint board")}><KanbanSquare size={16} />Sprint board</button>{canWrite && <button className="button button-primary" onClick={() => setIsModalOpen(true)}><Plus size={17} />Create task</button>}</div>
           </section>
 
@@ -441,12 +369,12 @@ function App() {
 
           <section className="overview-grid">
             <article className="panel sprint-panel">
-              <div className="panel-heading"><div><div className="panel-title-row"><h2>Current sprint</h2>{activeSprint && <span className="sprint-status"><span />Active</span>}</div><p>{activeSprint ? `${activeSprint.name} · ${activeSprint.project}` : "No active sprint"}</p></div><button className="icon-button" aria-label="Create sprint" title="Create sprint" onClick={() => setIsSprintModalOpen(true)}><Plus size={18} /></button></div>
+              <div className="panel-heading"><div><div className="panel-title-row"><h2>Current sprint</h2>{activeSprint && <span className="sprint-status"><span />Active</span>}</div><p>{activeSprint ? `${activeSprint.name} Â· ${activeSprint.project}` : "No active sprint"}</p></div><button className="icon-button" aria-label="Create sprint" title="Create sprint" onClick={() => setIsSprintModalOpen(true)}><Plus size={18} /></button></div>
               {activeSprint ? <><div className="sprint-progress"><div className="progress-copy"><span>Sprint progress</span><strong>{progress}%</strong></div><div className="progress-track"><span style={{ width: `${Math.min(progress, 100)}%` }} /></div><div className="progress-foot"><span>{activeSprint.completedCount} of {activeSprint.taskCount} tasks completed</span><span>Capacity {activeSprint.capacityPoints} pts</span></div></div>
-              <div className="sprint-details"><div className="sprint-detail"><span className="detail-icon"><CalendarDays size={16} /></span><div><small>SPRINT DATES</small><strong>{dateLabel(activeSprint.startsOn)} – {dateLabel(activeSprint.endsOn)}</strong></div></div><div className="sprint-detail"><span className="detail-icon"><Users size={16} /></span><div><small>TEAM CAPACITY</small><strong>{activeSprint.taskCount} / {activeSprint.capacityPoints} tasks</strong></div></div><div className="sprint-detail"><span className="detail-icon"><Clock3 size={16} /></span><div><small>SPRINT GOAL</small><strong>{activeSprint.goal || "No sprint goal set"}</strong></div></div></div></> : <button className="button button-secondary sprint-create" onClick={() => setIsSprintModalOpen(true)}>Plan a sprint <ArrowRight size={14} /></button>}
+              <div className="sprint-details"><div className="sprint-detail"><span className="detail-icon"><CalendarDays size={16} /></span><div><small>SPRINT DATES</small><strong>{dateLabel(activeSprint.startsOn)} â€“ {dateLabel(activeSprint.endsOn)}</strong></div></div><div className="sprint-detail"><span className="detail-icon"><Users size={16} /></span><div><small>TEAM CAPACITY</small><strong>{activeSprint.taskCount} / {activeSprint.capacityPoints} tasks</strong></div></div><div className="sprint-detail"><span className="detail-icon"><Clock3 size={16} /></span><div><small>SPRINT GOAL</small><strong>{activeSprint.goal || "No sprint goal set"}</strong></div></div></div></> : <button className="button button-secondary sprint-create" onClick={() => setIsSprintModalOpen(true)}>Plan a sprint <ArrowRight size={14} /></button>}
             </article>
             <article className="panel activity-panel">
-              <div className="panel-heading"><div><h2>Team activity</h2><p>What your team’s been up to</p></div><button className="text-button" onClick={() => setToast("You’re viewing the latest team activity")}>View all <ArrowRight size={14} /></button></div>
+              <div className="panel-heading"><div><h2>Team activity</h2><p>What your teamâ€™s been up to</p></div><button className="text-button" onClick={() => setToast("Youâ€™re viewing the latest team activity")}>View all <ArrowRight size={14} /></button></div>
               <div className="activity-list">{activities.slice(0, 3).map((activity) => <div className="activity-item" key={activity.id}><span className="avatar avatar-lilac">{(activity.actor || "DF").slice(0, 2).toUpperCase()}</span><div className="activity-copy"><p><strong>{activity.actor || "A teammate"}</strong> {activityDescription(activity)}</p><span>{timeAgo(activity.createdAt)}</span></div></div>)}{activities.length === 0 && <div className="notification-empty">Workspace activity will appear here.</div>}</div>
               <div className="activity-footer"><span className="activity-live"><i /> Live updates</span><span>All times in your timezone</span></div>
             </article>
@@ -464,7 +392,7 @@ function App() {
           </section>}
 
           {activeNav === "Projects" && <section className="projects-page">
-            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> TEAM WORKSPACE</span><h1>Projects</h1><p className="welcome-subtitle">Your team’s projects, progress, and next milestones.</p></div>{canWrite && <button className="button button-primary" onClick={() => { setEditingProject(null); setIsProjectModalOpen(true); }}><Plus size={17} />New project</button>}</div>
+            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> TEAM WORKSPACE</span><h1>Projects</h1><p className="welcome-subtitle">Your teamâ€™s projects, progress, and next milestones.</p></div>{canWrite && <button className="button button-primary" onClick={() => { setEditingProject(null); setIsProjectModalOpen(true); }}><Plus size={17} />New project</button>}</div>
             <div className="projects-summary"><strong>{projects.length}</strong><span>Active projects</span><i /><span>{tasks.length} tracked tasks</span></div>
             <div className="project-cards">{projects.map((project) => {
               const projectProgress = project.taskCount ? Math.round((project.completedCount / project.taskCount) * 100) : 0;
@@ -479,8 +407,8 @@ function App() {
           </section>}
 
           {activeNav === "Sprint board" && <section className="sprint-board-page">
-            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> {boardSprint ? `${boardSprint.name.toUpperCase()} · ${boardSprint.project.toUpperCase()}` : "SPRINT PLANNING"}</span><h1>Sprint board</h1><p className="welcome-subtitle">{boardSprint ? boardSprint.goal : "Create an active sprint and add tasks to the board."}</p></div><div className="welcome-actions">{sprints.length > 1 && <select className="sprint-select" aria-label="Select sprint" value={boardSprint?.id || ""} onChange={(event) => setSelectedSprintId(event.target.value)}>{sprints.map((sprint) => <option key={sprint.id} value={sprint.id}>{sprint.name} · {sprint.project}</option>)}</select>}{boardSprint?.status === "active" && canWrite && <button className="button button-secondary" onClick={() => finishSprint(boardSprint)}>Complete sprint</button>}{canWrite && <button className="button button-primary" onClick={() => setIsSprintModalOpen(true)}><Plus size={17} />New sprint</button>}</div></div>
-            {boardSprint ? <div className="kanban-board">{columns.map((column) => <section className="kanban-column" key={column.name}><div className="kanban-heading"><span className={`kanban-dot ${column.tone}`} /><h2>{column.name}</h2><span className="kanban-count">{boardSprintTasks.filter((task) => task.status === column.name).length}</span></div>{boardSprintTasks.filter((task) => task.status === column.name).map((task) => <article className="kanban-card" key={task.uuid}><span className="kanban-task-key">{task.id}</span><h3>{task.title}</h3><div className="kanban-card-footer"><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span><span className="avatar avatar-user">{task.avatar}</span><select className="kanban-status-select" aria-label={`Change ${task.id} status`} disabled={!canWrite} value={task.status} onChange={(event) => changeTaskStatus(task, event.target.value as ApiTask["status"])}>{columns.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}</select></div></article>)}</section>)}</div> : <div className="empty-state"><KanbanSquare size={22} /><strong>No sprint yet</strong><span>Plan a sprint to start organizing your team’s work.</span>{canWrite && <button onClick={() => setIsSprintModalOpen(true)}>Create sprint</button>}</div>}
+            <div className="page-heading-row"><div><span className="eyebrow"><span className="live-dot" /> {boardSprint ? `${boardSprint.name.toUpperCase()} Â· ${boardSprint.project.toUpperCase()}` : "SPRINT PLANNING"}</span><h1>Sprint board</h1><p className="welcome-subtitle">{boardSprint ? boardSprint.goal : "Create an active sprint and add tasks to the board."}</p></div><div className="welcome-actions">{sprints.length > 1 && <select className="sprint-select" aria-label="Select sprint" value={boardSprint?.id || ""} onChange={(event) => setSelectedSprintId(event.target.value)}>{sprints.map((sprint) => <option key={sprint.id} value={sprint.id}>{sprint.name} Â· {sprint.project}</option>)}</select>}{boardSprint?.status === "active" && canWrite && <button className="button button-secondary" onClick={() => finishSprint(boardSprint)}>Complete sprint</button>}{canWrite && <button className="button button-primary" onClick={() => setIsSprintModalOpen(true)}><Plus size={17} />New sprint</button>}</div></div>
+            {boardSprint ? <div className="kanban-board">{boardColumns.map((column) => <section className="kanban-column" key={column.name}><div className="kanban-heading"><span className={`kanban-dot ${column.tone}`} /><h2>{column.name}</h2><span className="kanban-count">{boardSprintTasks.filter((task) => task.status === column.name).length}</span></div>{boardSprintTasks.filter((task) => task.status === column.name).map((task) => <article className="kanban-card" key={task.uuid}><span className="kanban-task-key">{task.id}</span><h3>{task.title}</h3><div className="kanban-card-footer"><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span><span className="avatar avatar-user">{task.avatar}</span><select className="kanban-status-select" aria-label={`Change ${task.id} status`} disabled={!canWrite} value={task.status} onChange={(event) => changeTaskStatus(task, event.target.value as ApiTask["status"])}>{boardColumns.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}</select></div></article>)}</section>)}</div> : <div className="empty-state"><KanbanSquare size={22} /><strong>No sprint yet</strong><span>Plan a sprint to start organizing your teamâ€™s work.</span>{canWrite && <button onClick={() => setIsSprintModalOpen(true)}>Create sprint</button>}</div>}
           </section>}
 
           {activeNav === "Team" && <section className="team-page">
@@ -509,11 +437,11 @@ function App() {
               </tr>)}
             </tbody></table>
             {visibleTasks.length === 0 && <div className="empty-state"><Search size={20} /><strong>{activeNav === "My tasks" && myTasks.length === 0 ? "Nothing assigned to you yet" : "No tasks found"}</strong><span>{activeNav === "My tasks" && myTasks.length === 0 ? "Create a task to start building your personal task list." : "Try a different search or clear the selected filters."}</span>{activeNav === "My tasks" && myTasks.length === 0 ? <button onClick={() => setIsModalOpen(true)}>Create a task</button> : <button onClick={() => { setSearch(""); setActiveFilter("All tasks"); }}>Clear filters</button>}</div>}</div>
-            <div className="table-footer"><span>{dataLoading ? "Refreshing…" : <>Showing <strong>{visibleTasks.length}</strong> tasks</>}</span><button className="text-button" onClick={() => { void loadWorkspaceData().catch((error: unknown) => setToast(error instanceof Error ? error.message : "Could not refresh data.")); }}>Refresh <ArrowRight size={14} /></button></div>
+            <div className="table-footer"><span>{dataLoading ? "Refreshingâ€¦" : <>Showing <strong>{visibleTasks.length}</strong> tasks</>}</span><button className="text-button" onClick={() => { void loadWorkspaceData().catch((error: unknown) => setToast(error instanceof Error ? error.message : "Could not refresh data.")); }}>Refresh <ArrowRight size={14} /></button></div>
           </section>
           </>}
 
-          <footer className="page-footer"><span>© 2026 Layers, Inc.</span><div><button onClick={() => setToast("Documentation is coming soon")}>Documentation</button><button onClick={() => setToast("Contact support at hello@layers.design")}>Support</button><span className="footer-status"><i /> All systems operational</span></div></footer>
+          <footer className="page-footer"><span>Â© 2026 Layers, Inc.</span><div><button onClick={() => setToast("Documentation is coming soon")}>Documentation</button><button onClick={() => setToast("Contact support at hello@layers.design")}>Support</button><span className="footer-status"><i /> All systems operational</span></div></footer>
         </div>
       </main>
 
@@ -549,14 +477,14 @@ function App() {
 
       {isInviteModalOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setIsInviteModalOpen(false); setInvitationLink(""); } }}><section className="task-modal">
         <div className="modal-heading"><div><span className="modal-icon"><Users size={18} /></span><h2>Invite a teammate</h2><p>Create a secure, 7-day invitation link.</p></div><button type="button" className="icon-button" aria-label="Close dialog" onClick={() => { setIsInviteModalOpen(false); setInvitationLink(""); }}><X size={18} /></button></div>
-        {invitationLink ? <div className="invite-result"><strong>Invitation link created</strong><p>Share this link with your teammate. It expires in 7 days.</p><input readOnly value={invitationLink} onFocus={(event) => event.currentTarget.select()} /><div className="modal-actions"><button className="button button-secondary" onClick={() => { setIsInviteModalOpen(false); setInvitationLink(""); }}>Done</button><button className="button button-primary" onClick={async () => { try { await navigator.clipboard.writeText(invitationLink); setToast("Invitation link copied"); } catch { setToast("Select and copy the invitation link above."); } }}>Copy link</button></div></div> : <form onSubmit={inviteMember}><label className="form-field"><span>Email address</span><input type="email" name="email" required maxLength={254} placeholder="teammate@company.com" /></label><label className="form-field"><span>Workspace role</span><select name="role"><option value="member">Member — create and update work</option><option value="admin">Admin — manage workspace and members</option><option value="viewer">Viewer — read-only access</option></select></label><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setIsInviteModalOpen(false)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} />Create invite</button></div></form>}
+        {invitationLink ? <div className="invite-result"><strong>Invitation link created</strong><p>Share this link with your teammate. It expires in 7 days.</p><input readOnly value={invitationLink} onFocus={(event) => event.currentTarget.select()} /><div className="modal-actions"><button className="button button-secondary" onClick={() => { setIsInviteModalOpen(false); setInvitationLink(""); }}>Done</button><button className="button button-primary" onClick={async () => { try { await navigator.clipboard.writeText(invitationLink); setToast("Invitation link copied"); } catch { setToast("Select and copy the invitation link above."); } }}>Copy link</button></div></div> : <form onSubmit={inviteMember}><label className="form-field"><span>Email address</span><input type="email" name="email" required maxLength={254} placeholder="teammate@company.com" /></label><label className="form-field"><span>Workspace role</span><select name="role"><option value="member">Member â€” create and update work</option><option value="admin">Admin â€” manage workspace and members</option><option value="viewer">Viewer â€” read-only access</option></select></label><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setIsInviteModalOpen(false)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} />Create invite</button></div></form>}
       </section></div>}
 
       {selectedTask && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedTask(null); }}><section className="task-modal comments-modal">
-        <div className="modal-heading"><div><span className="modal-icon"><MessageCircle size={18} /></span><h2>{selectedTask.id} · {selectedTask.title}</h2><p>{selectedTask.project} · {selectedTask.status} · {selectedTask.priority} priority</p></div><button type="button" className="icon-button" aria-label="Close task details" onClick={() => setSelectedTask(null)}><X size={18} /></button></div>
-        {["owner", "admin", "member"].includes(user.role) && <form className="task-edit-form" onSubmit={updateTask}><label className="form-field"><span>Task name</span><input name="title" required maxLength={200} defaultValue={selectedTask.title} /></label><label className="form-field"><span>Description</span><textarea name="description" maxLength={5000} defaultValue={selectedTask.description} placeholder="Add task details…" /></label><div className="form-row"><label className="form-field"><span>Status</span><select name="status" defaultValue={selectedTask.status}>{columns.map((column) => <option key={column.name}>{column.name}</option>)}</select></label><label className="form-field"><span>Priority</span><select name="priority" defaultValue={selectedTask.priority}><option>High</option><option>Medium</option><option>Low</option></select></label></div><div className="form-row"><label className="form-field"><span>Assignee</span><select name="assigneeId" defaultValue={selectedTask.assigneeId || ""}><option value="">Unassigned</option>{members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label><label className="form-field"><span>Due date</span><input type="date" name="dueDate" defaultValue={selectedTask.dueDate?.slice(0, 10) || ""} /></label></div><div className="task-edit-actions"><button className="button button-primary button-small" type="submit">Save task</button></div></form>}
+        <div className="modal-heading"><div><span className="modal-icon"><MessageCircle size={18} /></span><h2>{selectedTask.id} Â· {selectedTask.title}</h2><p>{selectedTask.project} Â· {selectedTask.status} Â· {selectedTask.priority} priority</p></div><button type="button" className="icon-button" aria-label="Close task details" onClick={() => setSelectedTask(null)}><X size={18} /></button></div>
+        {["owner", "admin", "member"].includes(user.role) && <form className="task-edit-form" onSubmit={updateTask}><label className="form-field"><span>Task name</span><input name="title" required maxLength={200} defaultValue={selectedTask.title} /></label><label className="form-field"><span>Description</span><textarea name="description" maxLength={5000} defaultValue={selectedTask.description} placeholder="Add task detailsâ€¦" /></label><div className="form-row"><label className="form-field"><span>Status</span><select name="status" defaultValue={selectedTask.status}>{boardColumns.map((column) => <option key={column.name}>{column.name}</option>)}</select></label><label className="form-field"><span>Priority</span><select name="priority" defaultValue={selectedTask.priority}><option>High</option><option>Medium</option><option>Low</option></select></label></div><div className="form-row"><label className="form-field"><span>Assignee</span><select name="assigneeId" defaultValue={selectedTask.assigneeId || ""}><option value="">Unassigned</option>{members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label><label className="form-field"><span>Due date</span><input type="date" name="dueDate" defaultValue={selectedTask.dueDate?.slice(0, 10) || ""} /></label></div><div className="task-edit-actions"><button className="button button-primary button-small" type="submit">Save task</button></div></form>}
         <div className="comments-list">{comments.map((comment) => <article className="comment-item" key={comment.id}><span className="avatar avatar-user">{comment.author.slice(0, 2).toUpperCase()}</span><div><strong>{comment.author}</strong><small>{timeAgo(comment.createdAt)}</small><p>{comment.body}</p></div></article>)}{comments.length === 0 && <div className="notification-empty">No comments yet. Start the conversation.</div>}</div>
-        {["owner", "admin", "member"].includes(user.role) && <form className="comment-form" onSubmit={submitComment}><textarea name="body" required maxLength={3000} placeholder="Write a comment…" /><div className="comment-form-footer"><button type="button" className="text-button delete-task" onClick={() => removeTask(selectedTask)}>Delete task</button><button className="button button-primary button-small" type="submit"><MessageCircle size={14} />Add comment</button></div></form>}
+        {["owner", "admin", "member"].includes(user.role) && <form className="comment-form" onSubmit={submitComment}><textarea name="body" required maxLength={3000} placeholder="Write a commentâ€¦" /><div className="comment-form-footer"><button type="button" className="text-button delete-task" onClick={() => removeTask(selectedTask)}>Delete task</button><button className="button button-primary button-small" type="submit"><MessageCircle size={14} />Add comment</button></div></form>}
       </section></div>}
     </div>
   );
