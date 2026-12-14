@@ -85,7 +85,8 @@ function App() {
   const [search, setSearch] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
+  const [profileMenuAnchor, setProfileMenuAnchor] = useState<"sidebar" | "topbar" | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [toast, setToast] = useState("");
 
@@ -140,12 +141,12 @@ function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <button className="workspace-picker" onClick={() => setShowProfileMenu(!showProfileMenu)}>
+        <button className="workspace-picker" onClick={() => { setShowWorkspaceMenu(!showWorkspaceMenu); setProfileMenuAnchor(null); }}>
           <span className="brand-mark"><Command size={17} strokeWidth={2.5} /></span>
           <span className="workspace-label"><strong>Layers</strong><small>Free workspace</small></span>
           <ChevronDown size={16} className="workspace-chevron" />
         </button>
-        {showProfileMenu && <div className="workspace-menu"><strong>Layers workspace</strong><span>Personal workspace</span><button onClick={() => { setShowProfileMenu(false); setToast("Workspace settings are coming soon"); }}>Workspace settings <Settings2 size={14} /></button></div>}
+        {showWorkspaceMenu && <div className="workspace-menu"><strong>Layers workspace</strong><span>Personal workspace</span><button onClick={() => { setShowWorkspaceMenu(false); setToast("Workspace settings are coming soon"); }}>Workspace settings <Settings2 size={14} /></button></div>}
 
         <button className="search-trigger" data-tooltip="Search" aria-label="Search" title="Search" onClick={() => document.getElementById("global-search")?.focus()}>
           <Search size={16} /><span>Search anything</span><kbd>⌘ K</kbd>
@@ -174,9 +175,10 @@ function App() {
           <div className="upgrade-card"><span className="upgrade-icon"><Sparkles size={16} /></span><strong>Upgrade your plan</strong><p>Get more out of your workspace with Pro.</p><button onClick={() => setToast("Plan upgrades are coming soon")}>Explore plans <ArrowRight size={14} /></button></div>
           <button className="nav-item" data-tooltip="Help & support" aria-label="Help & support" title="Help & support" onClick={() => setToast("Help and support are coming soon")}><CircleHelp size={17} /><span>Help & support</span></button>
           <button className="nav-item" data-tooltip="Settings" aria-label="Settings" title="Settings" onClick={() => setToast("Settings are coming soon")}><Settings2 size={17} /><span>Settings</span></button>
-          <button className="profile-button" data-tooltip="Alex Rivera" aria-label="Alex Rivera profile" title="Alex Rivera" onClick={() => setShowProfileMenu(!showProfileMenu)}>
+          <button className="profile-button" data-tooltip="Alex Rivera" aria-label="Alex Rivera profile" title="Alex Rivera" onClick={() => { setProfileMenuAnchor(profileMenuAnchor === "sidebar" ? null : "sidebar"); setShowWorkspaceMenu(false); }}>
             <span className="avatar avatar-user">AR</span><span className="profile-copy"><strong>Alex Rivera</strong><small>alex@layers.design</small></span><Ellipsis size={18} />
           </button>
+          {profileMenuAnchor === "sidebar" && <div className="profile-menu profile-menu-sidebar"><div className="profile-menu-header"><span className="avatar avatar-user">AR</span><span><strong>Alex Rivera</strong><small>alex@layers.design</small></span></div><button onClick={() => { setProfileMenuAnchor(null); setToast("Your profile is coming soon"); }}>My profile</button><button onClick={() => { setProfileMenuAnchor(null); setToast("Account settings are coming soon"); }}>Account settings <Settings2 size={14} /></button><button className="profile-signout" onClick={() => { setProfileMenuAnchor(null); setToast("You’re already signed in"); }}>Sign out</button></div>}
         </div>
       </aside>
 
@@ -185,7 +187,8 @@ function App() {
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={15} /><strong>{activeNav}</strong></div>
           <div className="topbar-actions">
             <button className="icon-button notification-button" aria-label="Notifications" onClick={() => setShowNotifications(!showNotifications)}><Bell size={18} /><i /></button>
-            <button className="top-avatar avatar-user" aria-label="Open profile" onClick={() => setShowProfileMenu(!showProfileMenu)}>AR</button>
+            <button className="top-avatar avatar-user" aria-label="Open profile" aria-expanded={profileMenuAnchor === "topbar"} onClick={() => { setProfileMenuAnchor(profileMenuAnchor === "topbar" ? null : "topbar"); setShowWorkspaceMenu(false); }}>AR</button>
+            {profileMenuAnchor === "topbar" && <div className="profile-menu profile-menu-topbar"><div className="profile-menu-header"><span className="avatar avatar-user">AR</span><span><strong>Alex Rivera</strong><small>alex@layers.design</small></span></div><button onClick={() => { setProfileMenuAnchor(null); setToast("Your profile is coming soon"); }}>My profile</button><button onClick={() => { setProfileMenuAnchor(null); setToast("Account settings are coming soon"); }}>Account settings <Settings2 size={14} /></button><button className="profile-signout" onClick={() => { setProfileMenuAnchor(null); setToast("You’re already signed in"); }}>Sign out</button></div>}
             {showNotifications && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button onClick={() => setShowNotifications(false)} aria-label="Close notifications"><X size={15} /></button></div><div className="notification-item"><span className="notification-dot" /><p><strong>Phoenix</strong> mentioned you in <b>DF-246</b><small>12 minutes ago</small></p></div><div className="notification-item"><span className="notification-dot muted" /><p><strong>Website redesign</strong> sprint ends in 2 days<small>1 hour ago</small></p></div><button className="all-notifications" onClick={() => { setShowNotifications(false); setToast("You’re all caught up"); }}>Mark all as read</button></div>}
           </div>
         </header>
@@ -243,7 +246,7 @@ function App() {
                 <div className="project-card-top"><span className={`project-card-mark ${project.accent}`}>{project.name.charAt(0)}</span><button className="icon-button" aria-label={`${project.name} options`} onClick={() => setToast(`${project.name} settings are coming soon`)}><MoreHorizontal size={19} /></button></div>
                 <h2>{project.name}</h2><p>{project.description}</p>
                 <div className="project-card-progress"><div><span>Completion</span><strong>{projectProgress}%</strong></div><div className="progress-track"><span style={{ width: `${projectProgress}%` }} /></div></div>
-                <div className="project-card-meta"><span><ListTodo size={14} />{projectTasks.length} tasks</span><span><CalendarDays size={14} />Due {project.due}</span></div>
+                <div className="project-card-meta"><span><ListTodo size={14} />{projectTasks.length} {projectTasks.length === 1 ? "task" : "tasks"}</span><span><CalendarDays size={14} />Due {project.due}</span></div>
                 <div className="project-card-footer"><span className="project-lead"><span className="avatar avatar-user">{project.initials}</span><span><small>PROJECT LEAD</small><strong>{project.lead}</strong></span></span><button className="text-button" onClick={() => { setActiveNav("Overview"); setActiveFilter("All tasks"); setSearch(project.name); }}>View tasks <ArrowRight size={14} /></button></div>
               </article>;
             })}</div>

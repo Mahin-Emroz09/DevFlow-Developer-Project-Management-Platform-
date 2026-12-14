@@ -1,6 +1,6 @@
 # DevFlow
 
-DevFlow is a project-management workspace MVP built with React, TypeScript, and Vite. It includes a responsive team dashboard, sprint overview, task list, status filters, search, notifications, and a task-creation flow. Tasks are saved in browser local storage.
+DevFlow is a project-management workspace MVP built with React, TypeScript, and Vite. It includes separate Overview, My tasks, and Projects pages, a responsive team dashboard, sprint overview, task list, status filters, search, notifications, and a task-creation flow. The collapsed sidebar shows labels on hover and keyboard focus. Tasks are saved in browser local storage.
 
 ## Run locally
 
